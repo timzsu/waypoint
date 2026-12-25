@@ -1115,6 +1115,15 @@ model. Setting the chosen model again switches back, restarting a `claude_tty`
 session. Relaunch, reconnect and fork pass the chosen model. `claude_code`'s
 structured transport records a switch the same way.
 
+With `plugin_configs.claude_tty.auto_switch_back` on, a `claude_tty` session
+switches back by itself. Claude is launched with `switchModelsOnFlag`, so it
+switches without asking, and Waypoint later picks the chosen model in the
+`/model` selector for the session only, which keeps the process and its
+background tasks. It needs an idle session with an empty input box, and waits
+30 minutes after the first switch, then 1 and 2 hours; a compaction ends the
+wait. After more than three switches or failed tries it waits for the next
+compaction. A session launched with its own `--settings` keeps those.
+
 `/clear` starts a new conversation in a new transcript, whose `derived-from`
 header record names the old thread with `via: "clear"`. After a `/clear` sent
 through Waypoint, the transport looks for that transcript for a few seconds and

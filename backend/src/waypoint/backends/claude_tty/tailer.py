@@ -33,6 +33,7 @@ from waypoint.backends.claude_code.models import (
 from waypoint.backends.claude_code.session_folder import follow_relocation
 from waypoint.backends.claude_code.thread_copies import CopyWatch, LiveCopySource
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
+from waypoint.backends.claude_tty.auto_switch_back import AutoSwitchBack
 from waypoint.backends.claude_tty.byte_source import READ_LIMIT, TailedTranscript
 from waypoint.backends.claude_tty.dialog_watch import DialogWatcher, pane_target
 from waypoint.backends.claude_tty.normalize import (
@@ -116,6 +117,7 @@ class TranscriptTailer:
         self._plugin = plugin
         self._context_window_resolver = context_window_resolver
         self.dialogs = DialogWatcher(session_id, runtime, plugin, source, calls)
+        self._switch_back = AutoSwitchBack(session_id, runtime, plugin)
         self._normalizer = TranscriptNormalizer(
             capture_enabled=runtime.settings.task_output_capture_enabled
         )
@@ -457,8 +459,12 @@ class TranscriptTailer:
         picked in the pane."""
         if (switch := read_model_switch(record)) is not None:
             await record_model_switch(self._runtime, self._session_id, switch)
+            await self._switch_back.note_switch()
             # The reply that follows announces nothing more.
             self._last_observed_base = switch.running
+            return
+        if record.get("subtype") == "compact_boundary":
+            await self._switch_back.note_compaction()
             return
         if (label := picked_model(record)) is None:
             return
@@ -583,6 +589,7 @@ class TranscriptTailer:
                 if self._dialog_check_elapsed >= _DIALOG_POLL_INTERVAL:
                     self._dialog_check_elapsed = 0.0
                     await self.dialogs.poll()
+                    await self._switch_back.tick()
 
             if session.status in (SessionStatus.EXITED, SessionStatus.ERROR):
                 # One final drain in case records landed between the status

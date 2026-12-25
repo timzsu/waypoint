@@ -23,6 +23,7 @@ Output is read by a transcript tailer over ``~/.claude/projects/<cwd>/
 """
 
 import asyncio
+import json
 import logging
 import posixpath
 import shutil
@@ -156,6 +157,10 @@ _CLEAR_LOOKUP_INTERVAL_SECONDS = 0.5
 # How long a cancel waits for a tailer that started on a copy to read it.
 _CANCEL_GRACE_SECONDS = 10.0
 
+# Has Claude's safeguards switch models without stopping to ask.
+_SWITCH_ON_FLAG_SETTINGS = json.dumps(
+    {"switchModelsOnFlag": True}, separators=(",", ":")
+)
 # CLI flags Waypoint owns; users may not smuggle them in through custom args.
 _RESERVED_CLI_FLAGS = frozenset(
     {
@@ -183,6 +188,9 @@ class ClaudeTtyPluginConfig(PluginConfig):
     extra_models: list[BackendModelOption] = Field(default_factory=list)
     default_model_id: str | None = Field(default_factory=claude_default_model_id)
     default_effort: str | None = None
+    # After Claude's safeguards switch a session's model, switch it back through
+    # the ``/model`` selector when it is idle.
+    auto_switch_back: bool = False
 
     @model_validator(mode="after")
     def _warn_extra_model_overrides(self) -> Self:
@@ -614,6 +622,31 @@ class ClaudeTtyPlugin:
             thread_id, cwd, launch_target, config_dir
         )
 
+    def auto_switch_back_enabled(self, runtime: "SessionRuntime") -> bool:
+        return self._config(runtime).auto_switch_back
+
+    def can_type_into(self, session_id: str) -> bool:
+        """Whether no approval is pending and no send is left unsubmitted."""
+        return (
+            session_id not in self._pending_approvals
+            and session_id not in self.unsubmitted
+        )
+
+    def _launch_command_args(
+        self, runtime: "SessionRuntime", launch_args: list[str], session_id: str
+    ) -> list[str]:
+        """``launch_args`` with the settings ``auto_switch_back`` needs. The
+        stored launch args stay without them, so restarts do not pile them up."""
+        if not self.auto_switch_back_enabled(runtime):
+            return launch_args
+        if any(arg.split("=", 1)[0] == "--settings" for arg in launch_args):
+            log.warning(
+                "auto_switch_back leaves the session's own --settings in place",
+                extra={"session_id": session_id},
+            )
+            return launch_args
+        return [*launch_args, "--settings", _SWITCH_ON_FLAG_SETTINGS]
+
     # ── Session lifecycle ────────────────────────────────────────────────────
 
     def _start_tailer(
@@ -982,7 +1015,7 @@ class ClaudeTtyPlugin:
         try:
             command = runtime._command_for_backend(
                 self.id,
-                launch_args,
+                self._launch_command_args(runtime, launch_args, session_id),
                 launch_target,
                 request.cwd,
                 allocate_tty=True,
@@ -1148,7 +1181,7 @@ class ClaudeTtyPlugin:
         try:
             command = runtime._command_for_backend(
                 self.id,
-                launch_args,
+                self._launch_command_args(runtime, launch_args, session.id),
                 launch_target,
                 session.cwd,
                 allocate_tty=True,
@@ -1286,7 +1319,7 @@ class ClaudeTtyPlugin:
         try:
             command = runtime._command_for_backend(
                 self.id,
-                launch_args,
+                self._launch_command_args(runtime, launch_args, new_session_id),
                 launch_target,
                 folder,
                 allocate_tty=True,
@@ -1565,7 +1598,7 @@ class ClaudeTtyPlugin:
         launch_args = [*identity, *flag_pairs, *base_args]
         command = runtime._command_for_backend(
             self.id,
-            launch_args,
+            self._launch_command_args(runtime, launch_args, session.id),
             launch_target,
             session.cwd,
             allocate_tty=True,
@@ -1713,7 +1746,7 @@ class ClaudeTtyPlugin:
         folder = await relaunch_folder(runtime, parent)
         command = runtime._command_for_backend(
             self.id,
-            launch_args,
+            self._launch_command_args(runtime, launch_args, new_session.id),
             launch_target,
             folder,
             allocate_tty=True,
@@ -1995,7 +2028,7 @@ class ClaudeTtyPlugin:
         try:
             command = runtime._command_for_backend(
                 self.id,
-                launch_args,
+                self._launch_command_args(runtime, launch_args, session_id),
                 None,
                 cwd,
                 allocate_tty=True,

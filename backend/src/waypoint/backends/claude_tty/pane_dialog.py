@@ -1181,6 +1181,12 @@ def parse_model_selector(screen: str) -> list[DialogOption] | None:
     return _parse_options(lines[start:end])
 
 
+def shows_switch_confirm(screen: str) -> bool:
+    """Whether the "Switch model?" confirmation of a ``/model`` pick is up."""
+    lines = _active_region(_strip_ansi(screen).splitlines())
+    return _Folded.of(lines).has_all("Switch model?", _HINT_CONFIRM)
+
+
 @dataclass(frozen=True)
 class ModelDialog:
     """A safeguard dialog with its two choices, in Claude's words. The popup's
