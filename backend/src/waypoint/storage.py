@@ -74,6 +74,7 @@ from waypoint.schemas import (
     TokenUsageRecord,
     WakeSubscription,
 )
+from waypoint.session_list_cache import SessionListCache, SessionListEntry
 from waypoint.telemetry.store import TelemetryStore
 from waypoint.usage_providers.store import UsageProviderStore
 
@@ -420,6 +421,9 @@ class Storage:
         self.context_watches = ContextWatchStore(self.connection, self._lock)
         self._session_write_listeners: list[SessionWriteListener] = []
         self._init_db()
+        self._session_list = SessionListCache(
+            self.connection, self.context_watches, self.get_sessions_by_ids
+        )
 
     def _init_db(self) -> None:
         self.connection.executescript("""
@@ -1003,6 +1007,11 @@ class Storage:
             "SELECT * FROM sessions ORDER BY last_event_at DESC, created_at DESC"
         ).fetchall()
         return [self._session_from_row(row) for row in rows]
+
+    @_synchronized
+    def list_session_entries(self) -> list[SessionListEntry]:
+        """``list_sessions`` as encoded JSON, re-encoding only changed sessions."""
+        return self._session_list.entries()
 
     @_synchronized
     def list_live_sessions(self) -> list[SessionRecord]:

@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 import mimetypes
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -142,6 +142,7 @@ from waypoint.schemas import (
     WakeRegisterRequest,
     WakeSubscriptionListResponse,
 )
+from waypoint.session_list_cache import SessionListEntry
 from waypoint.session_search import SearchBudgetExceeded
 from waypoint.settings import Settings, load_settings
 from waypoint.storage import (
@@ -202,7 +203,9 @@ def session_matches_tag_filters(tags: dict[str, str], filters: list[str]) -> boo
     return True
 
 
-def _descendant_ids(sessions: list[SessionRecord], root_id: str) -> set[str]:
+def _descendant_ids(
+    sessions: Sequence[SessionRecord] | Sequence[SessionListEntry], root_id: str
+) -> set[str]:
     """Ids of every transitive descendant of ``root_id`` (excluding the root).
 
     Walks the ``spawner_session_id`` parent pointers with a visited set so a
@@ -513,21 +516,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if session_id:
             records = context.runtime.storage.get_sessions_by_ids(session_id)
             return {"sessions": [record.model_dump(mode="json") for record in records]}
-        all_sessions = context.runtime.list_sessions()
+        entries = context.runtime.storage.list_session_entries()
         if spawned_by is not None:
             if recursive:
-                wanted = _descendant_ids(all_sessions, spawned_by)
-                all_sessions = [s for s in all_sessions if s.id in wanted]
+                wanted = _descendant_ids(entries, spawned_by)
+                entries = [e for e in entries if e.id in wanted]
             else:
-                all_sessions = [
-                    s for s in all_sessions if s.spawner_session_id == spawned_by
-                ]
+                entries = [e for e in entries if e.spawner_session_id == spawned_by]
         if tag:
-            all_sessions = [
-                s for s in all_sessions if session_matches_tag_filters(s.tags, tag)
-            ]
-        sessions = [session.model_dump(mode="json") for session in all_sessions]
-        return {"sessions": sessions}
+            entries = [e for e in entries if session_matches_tag_filters(e.tags, tag)]
+        body = ",".join(entry.encoded for entry in entries)
+        return Response(f'{{"sessions":[{body}]}}', media_type="application/json")
 
     # Literal path registered before ``/api/sessions/{session_id}``.
     @app.get("/api/sessions/history")
