@@ -1124,6 +1124,11 @@ background tasks. It needs an idle session with an empty input box, and waits
 wait. After more than three switches or failed tries it waits for the next
 compaction. A session launched with its own `--settings` keeps those.
 
+The selector always lists the aliases' models and another one only while it
+runs, so a session on a specific version, such as `claude-sonnet-5-5`, is
+launched with `ANTHROPIC_CUSTOM_MODEL_OPTION` naming it. A session that was
+launched before the setting was on needs one restart for that.
+
 `/clear` starts a new conversation in a new transcript, whose `derived-from`
 header record names the old thread with `via: "clear"`. After a `/clear` sent
 through Waypoint, the transport looks for that transcript for a few seconds and

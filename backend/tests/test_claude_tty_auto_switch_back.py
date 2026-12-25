@@ -1,6 +1,7 @@
 """A claude_tty session switches back by itself after a safeguard switch, through
 the ``/model`` selector, against captured screens."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -125,15 +126,39 @@ async def test_a_pick_that_fails_is_noted_and_waits_longer(
     )
 
 
-@pytest.mark.parametrize("enabled", [False, True])
-def test_the_setting_decides_the_launch_args(
-    enabled: bool, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "enabled, model, extra",
+    [
+        (False, "claude-sonnet-5-5", None),
+        (True, "opus", {"switchModelsOnFlag": True}),
+        (
+            True,
+            "claude-sonnet-5-5",
+            {
+                "switchModelsOnFlag": True,
+                "env": {
+                    "ANTHROPIC_CUSTOM_MODEL_OPTION": "claude-sonnet-5-5",
+                    "ANTHROPIC_CUSTOM_MODEL_OPTION_NAME": "Sonnet 5.5",
+                },
+            },
+        ),
+    ],
+    ids=["off", "alias", "version"],
+)
+def test_the_launch_args_follow_the_setting_and_the_model(
+    enabled: bool,
+    model: str,
+    extra: dict[str, Any] | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     plugin = ClaudeTtyPlugin()
     config = ClaudeTtyPluginConfig(auto_switch_back=enabled)
     monkeypatch.setattr(plugin, "_config", lambda _runtime: config)
+    launch = ["--resume", "t", "--model", model]
 
-    args = plugin._launch_command_args(MagicMock(), ["--resume", "t"], "s1")
+    args = plugin._launch_command_args(make_runtime(tmp_path), launch, "s1")
 
-    added = ["--settings", '{"switchModelsOnFlag":true}'] if enabled else []
-    assert args == ["--resume", "t", *added]
+    assert args[: len(launch)] == launch
+    added = args[len(launch) :]
+    assert (json.loads(added[1]) if added else None) == extra

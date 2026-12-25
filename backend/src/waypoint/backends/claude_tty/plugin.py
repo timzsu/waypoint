@@ -23,6 +23,7 @@ Output is read by a transcript tailer over ``~/.claude/projects/<cwd>/
 """
 
 import asyncio
+import itertools
 import json
 import logging
 import posixpath
@@ -55,6 +56,7 @@ from waypoint.backends.claude_code.history import (
     read_local_claude_history,
     read_local_claude_token_usage_history,
 )
+from waypoint.backends.claude_code.model_fallback import model_label
 from waypoint.backends.claude_code.models import (
     CLAUDE_EFFORT_LEVELS,
     DEFAULT_CLAUDE_MODELS,
@@ -157,10 +159,6 @@ _CLEAR_LOOKUP_INTERVAL_SECONDS = 0.5
 # How long a cancel waits for a tailer that started on a copy to read it.
 _CANCEL_GRACE_SECONDS = 10.0
 
-# Has Claude's safeguards switch models without stopping to ask.
-_SWITCH_ON_FLAG_SETTINGS = json.dumps(
-    {"switchModelsOnFlag": True}, separators=(",", ":")
-)
 # CLI flags Waypoint owns; users may not smuggle them in through custom args.
 _RESERVED_CLI_FLAGS = frozenset(
     {
@@ -645,7 +643,22 @@ class ClaudeTtyPlugin:
                 extra={"session_id": session_id},
             )
             return launch_args
-        return [*launch_args, "--settings", _SWITCH_ON_FLAG_SETTINGS]
+        # Has Claude's safeguards switch models without stopping to ask.
+        settings: dict[str, Any] = {"switchModelsOnFlag": True}
+        model = next(
+            (v for flag, v in itertools.pairwise(launch_args) if flag == "--model"),
+            None,
+        )
+        # The ``/model`` selector always lists the aliases' models, and another
+        # one only while it runs, so name the chosen one as a row of its own.
+        if model is not None and model.startswith("claude-"):
+            settings["env"] = {
+                "ANTHROPIC_CUSTOM_MODEL_OPTION": model,
+                "ANTHROPIC_CUSTOM_MODEL_OPTION_NAME": model_label(
+                    runtime, ClaudeCodePlugin.id, model
+                ),
+            }
+        return [*launch_args, "--settings", json.dumps(settings, separators=(",", ":"))]
 
     # ── Session lifecycle ────────────────────────────────────────────────────
 
